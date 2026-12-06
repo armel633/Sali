@@ -23,8 +23,8 @@ from openai import OpenAI
 from werkzeug.security import check_password_hash, generate_password_hash
 
 # ============================================================
-# 1) COLLE TA CLÉ GROQ ENTRE LES GUILLEMETS, SUR LA LIGNE CI-DESSOUS
-#    (garde bien les guillemets "" autour de la clé)
+# 1) LA CLÉ GROQ EST LUE DEPUIS LA VARIABLE CLE_GROQ (réglée sur Render)
+#    Ne l'écris jamais directement dans ce fichier.
 # ============================================================
 CLE_GROQ = os.environ.get("CLE_GROQ", "")
 # ============================================================
@@ -206,6 +206,12 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
 .auth-go { padding: 12px; border: 0; border-radius: 999px; background: #3A2A2C; color: #FED1B5; font: 500 16px/1 system-ui, sans-serif; cursor: pointer; }
 .auth-go:disabled { opacity: 0.5; cursor: default; }
 .auth-switch { border: 0; background: none; color: #3A2A2C; text-decoration: underline; font: 400 14px/1.3 system-ui, sans-serif; cursor: pointer; padding: 4px; }
+.pw-wrap { position: relative; display: flex; }
+.pw-wrap input { flex: 1; min-width: 0; padding-right: 48px; }
+.pw-eye { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: none; color: #3A2A2C; opacity: 0.55; cursor: pointer; }
+.pw-eye:hover, .pw-eye[aria-pressed="true"] { opacity: 1; }
+.pw-eye .eye-slash { display: none; }
+.pw-eye[aria-pressed="true"] .eye-slash { display: block; }
 [hidden] { display: none !important; }
 .msg .gen { max-height: 360px; margin: 8px 0 0; cursor: zoom-in; }
 .chat-mic { width: 44px; height: 44px; flex: none; border-radius: 50%; background: #FEB4BB; color: #3A2A2C; display: inline-flex; align-items: center; justify-content: center; }
@@ -261,8 +267,8 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     <h2>Sali</h2>
     <p id="authSub">Connecte-toi pour retrouver tes discussions.</p>
     <label>Identifiant<input id="authUser" name="username" autocomplete="username" maxlength="32" required></label>
-    <label>Mot de passe<input id="authPass" name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
-    <label id="authPass2Row" hidden>Confirmer le mot de passe<input id="authPass2" type="password" autocomplete="new-password" maxlength="128"></label>
+    <label>Mot de passe<span class="pw-wrap"><input id="authPass" name="password" type="password" autocomplete="current-password" maxlength="128" required><button class="pw-eye" type="button" data-for="authPass" aria-label="Afficher le mot de passe" aria-pressed="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M4 4l16 16"/></svg></button></span></label>
+    <label id="authPass2Row" hidden>Confirmer le mot de passe<span class="pw-wrap"><input id="authPass2" type="password" autocomplete="new-password" maxlength="128"><button class="pw-eye" type="button" data-for="authPass2" aria-label="Afficher le mot de passe" aria-pressed="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M4 4l16 16"/></svg></button></span></label>
     <div class="auth-err" id="authErr" role="alert"></div>
     <button class="auth-go" id="authGo" type="submit">Se connecter</button>
     <button class="auth-switch" id="authSwitch" type="button">Pas de compte ? Créer un compte</button>
@@ -454,7 +460,7 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     } catch (e) { return { ok: false, status: 0, data: { erreur: 'Serveur injoignable.' } }; }
   }
   function setMode(m) {
-    mode = m; var s = m === 'signup';
+    mode = m; var s = m === 'signup'; resetEyes();
     authPass2Row.hidden = !s; authPass2.required = s; authErr.textContent = '';
     authPass.autocomplete = s ? 'new-password' : 'current-password';
     authSub.textContent = s ? 'Crée ton compte : tes discussions resteront privées.' : 'Connecte-toi pour retrouver tes discussions.';
@@ -462,7 +468,25 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     authSwitch.textContent = s ? 'Déjà un compte ? Se connecter' : 'Pas de compte ? Créer un compte';
   }
   function showAuth() { setMode('login'); auth.classList.add('show'); auth.setAttribute('aria-hidden', 'false'); authUser.focus(); }
-  function hideAuth() { auth.classList.remove('show'); auth.setAttribute('aria-hidden', 'true'); }
+  function hideAuth() { auth.classList.remove('show'); auth.setAttribute('aria-hidden', 'true'); resetEyes(); }
+
+  // ===== Oeil : afficher / masquer le mot de passe =====
+  function setEye(btn, show) {
+    var inp = document.getElementById(btn.getAttribute('data-for'));
+    inp.type = show ? 'text' : 'password';
+    btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    btn.setAttribute('aria-label', show ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+  }
+  function resetEyes() {
+    Array.prototype.forEach.call(document.querySelectorAll('.pw-eye'), function (b) { setEye(b, false); });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.pw-eye'), function (btn) {
+    btn.addEventListener('click', function () {
+      var inp = document.getElementById(btn.getAttribute('data-for'));
+      setEye(btn, inp.type === 'password');
+      inp.focus();
+    });
+  });
 
   // ===== Discussions : sauvegardées sur le serveur, séparées pour chaque compte =
   var KEY = 'sali_discussions_v1', KEY_CUR = 'sali_discussion_courante';
