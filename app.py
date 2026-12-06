@@ -1,10 +1,13 @@
 import ast
 import base64
+import hashlib
+import hmac
 import ipaddress
 import json
 import math
 import operator
 import os
+import random
 import re
 import secrets
 import socket
@@ -14,6 +17,7 @@ import unicodedata
 from contextlib import closing
 from datetime import date, timedelta
 from functools import wraps
+from html import escape
 from urllib.parse import quote, urljoin, urlparse
 
 import requests
@@ -23,8 +27,8 @@ from openai import OpenAI
 from werkzeug.security import check_password_hash, generate_password_hash
 
 # ============================================================
-# 1) LA CLÉ GROQ EST LUE DEPUIS LA VARIABLE CLE_GROQ (réglée sur Render)
-#    Ne l'écris jamais directement dans ce fichier.
+# 1) COLLE TA CLÉ GROQ ENTRE LES GUILLEMETS, SUR LA LIGNE CI-DESSOUS
+#    (garde bien les guillemets "" autour de la clé)
 # ============================================================
 CLE_GROQ = os.environ.get("CLE_GROQ", "")
 # ============================================================
@@ -75,6 +79,16 @@ CONSIGNE = {
 }
 TYPES_IMAGES = {"image/jpeg", "image/png", "image/webp"}
 IMAGES_PAR_JOUR = 10   # images maximum par personne et par jour
+# --- Mise en ligne : ces réglages se changent avec les variables d'environnement de l'hébergeur ---
+PROD = os.environ.get("SALI_PROD") == "1"                                           # 1 = version en ligne
+MESSAGES_INVITE_PAR_JOUR = int(os.environ.get("SALI_MESSAGES_INVITE", "20"))        # messages par invité et par jour
+MESSAGES_PAR_JOUR = int(os.environ.get("SALI_MESSAGES_COMPTE", "60"))               # messages par compte et par jour
+MESSAGES_IP_PAR_JOUR = int(os.environ.get("SALI_MESSAGES_IP", "150"))               # par connexion internet et par jour
+MESSAGES_TOTAL_PAR_JOUR = int(os.environ.get("SALI_MESSAGES_TOTAL", "1500"))        # total pour tout le site (protège ton quota)
+MAX_COMPTES = int(os.environ.get("SALI_MAX_COMPTES", "500"))                        # nombre maximum de comptes
+INSCRIPTIONS_PAR_HEURE = int(os.environ.get("SALI_INSCRIPTIONS_HEURE", "5"))        # essais d'inscription par connexion et par heure
+CODE_INVITATION = os.environ.get("SALI_CODE_INVITATION", "")                        # vide = tout le monde peut créer un compte
+EMAIL_CONTACT = os.environ.get("SALI_CONTACT", "contact@exemple.com")               # affiché dans la page de confidentialité
 # Facultatif : compte gratuit Cloudflare Workers AI (images de meilleure qualité). Laisse vide pour utiliser Pollinations.
 CLOUDFLARE_COMPTE = ""   # ton « Account ID »
 CLOUDFLARE_TOKEN = ""    # ton jeton d'API (permission Workers AI)
@@ -206,12 +220,6 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
 .auth-go { padding: 12px; border: 0; border-radius: 999px; background: #3A2A2C; color: #FED1B5; font: 500 16px/1 system-ui, sans-serif; cursor: pointer; }
 .auth-go:disabled { opacity: 0.5; cursor: default; }
 .auth-switch { border: 0; background: none; color: #3A2A2C; text-decoration: underline; font: 400 14px/1.3 system-ui, sans-serif; cursor: pointer; padding: 4px; }
-.pw-wrap { position: relative; display: flex; }
-.pw-wrap input { flex: 1; min-width: 0; padding-right: 48px; }
-.pw-eye { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: none; color: #3A2A2C; opacity: 0.55; cursor: pointer; }
-.pw-eye:hover, .pw-eye[aria-pressed="true"] { opacity: 1; }
-.pw-eye .eye-slash { display: none; }
-.pw-eye[aria-pressed="true"] .eye-slash { display: block; }
 [hidden] { display: none !important; }
 .msg .gen { max-height: 360px; margin: 8px 0 0; cursor: zoom-in; }
 .chat-mic { width: 44px; height: 44px; flex: none; border-radius: 50%; background: #FEB4BB; color: #3A2A2C; display: inline-flex; align-items: center; justify-content: center; }
@@ -226,6 +234,11 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
 .chat-menu .mi:disabled { opacity: 0.45; cursor: default; background: none; }
 .chat-menu .mi svg { flex: none; }
 .mi-sep { height: 1px; margin: 4px 8px; background: rgba(58, 42, 44, 0.12); }
+.chat-menu .mi-danger { color: #B3263E; }
+.chat-menu a.mi { text-decoration: none; }
+.auth-go.danger { background: #B3263E; color: #fff; }
+.auth-legal { font-size: 12px; opacity: 0.75; }
+.auth-legal a { color: inherit; }
 </style>
 </head>
 <body>
@@ -241,7 +254,11 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
         <button class="mi" id="histBtn" type="button" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Historique</span></button>
         <button class="mi" id="newBtn" type="button" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nouvelle discussion</span></button>
         <div class="mi-sep" role="separator"></div>
-        <button class="mi" id="logoutBtn" type="button" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Se déconnecter</span></button>
+        <button class="mi" id="loginBtn" type="button" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/></svg><span>Se connecter ou créer un compte</span></button>
+        <button class="mi" id="wipeBtn" type="button" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg><span>Effacer l’historique de cet appareil</span></button>
+        <button class="mi" id="logoutBtn" type="button" role="menuitem" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Se déconnecter</span></button>
+        <button class="mi mi-danger" id="delBtn" type="button" role="menuitem" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg><span>Supprimer mon compte</span></button>
+        <a class="mi" href="/confidentialite" target="_blank" rel="noopener" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span>Confidentialité</span></a>
         <button class="mi" id="close" type="button" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span>Fermer la discussion</span></button>
       </div>
     </div>
@@ -267,12 +284,24 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     <h2>Sali</h2>
     <p id="authSub">Connecte-toi pour retrouver tes discussions.</p>
     <label>Identifiant<input id="authUser" name="username" autocomplete="username" maxlength="32" required></label>
-    <label>Mot de passe<span class="pw-wrap"><input id="authPass" name="password" type="password" autocomplete="current-password" maxlength="128" required><button class="pw-eye" type="button" data-for="authPass" aria-label="Afficher le mot de passe" aria-pressed="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M4 4l16 16"/></svg></button></span></label>
-    <label id="authPass2Row" hidden>Confirmer le mot de passe<span class="pw-wrap"><input id="authPass2" type="password" autocomplete="new-password" maxlength="128"><button class="pw-eye" type="button" data-for="authPass2" aria-label="Afficher le mot de passe" aria-pressed="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M4 4l16 16"/></svg></button></span></label>
+    <label>Mot de passe<input id="authPass" name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+    <label id="authPass2Row" hidden>Confirmer le mot de passe<input id="authPass2" type="password" autocomplete="new-password" maxlength="128"></label>
+    <label id="authCodeRow" hidden>Code d'invitation<input id="authCode" autocomplete="off" maxlength="64"></label>
+    <p class="auth-legal" id="authLegal" hidden>En créant un compte, tu acceptes la <a href="/confidentialite" target="_blank" rel="noopener">politique de confidentialité</a>.</p>
     <div class="auth-err" id="authErr" role="alert"></div>
     <button class="auth-go" id="authGo" type="submit">Se connecter</button>
     <button class="auth-switch" id="authSwitch" type="button">Pas de compte ? Créer un compte</button>
     <button class="auth-switch" id="authCancel" type="button">Annuler</button>
+  </form>
+</div>
+<div class="auth" id="del" aria-hidden="true">
+  <form class="auth-card" id="delForm" role="dialog" aria-label="Supprimer mon compte">
+    <h2>Supprimer le compte</h2>
+    <p>Cette action est définitive : ton compte et toutes tes discussions seront effacés.</p>
+    <label>Mot de passe<input id="delPass" type="password" autocomplete="current-password" maxlength="128" required></label>
+    <div class="auth-err" id="delErr" role="alert"></div>
+    <button class="auth-go danger" id="delGo" type="submit">Supprimer définitivement</button>
+    <button class="auth-switch" id="delCancel" type="button">Annuler</button>
   </form>
 </div>
 <script>
@@ -452,6 +481,9 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
       authErr = document.getElementById('authErr'), authGo = document.getElementById('authGo'),
       authSub = document.getElementById('authSub'), authSwitch = document.getElementById('authSwitch'),
       who = document.getElementById('who'), logoutBtn = document.getElementById('logoutBtn');
+  var authCode = document.getElementById('authCode'), authCodeRow = document.getElementById('authCodeRow'),
+      authLegal = document.getElementById('authLegal'), cfg = { invitation: false };
+  api('/api/config').then(function (r) { if (r.ok) cfg = r.data; });
   async function api(path, method, body) {
     try {
       var r = await fetch(path, { method: method || 'GET', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -460,33 +492,16 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     } catch (e) { return { ok: false, status: 0, data: { erreur: 'Serveur injoignable.' } }; }
   }
   function setMode(m) {
-    mode = m; var s = m === 'signup'; resetEyes();
+    mode = m; var s = m === 'signup';
     authPass2Row.hidden = !s; authPass2.required = s; authErr.textContent = '';
+    authCodeRow.hidden = !(s && cfg.invitation); authLegal.hidden = !s;
     authPass.autocomplete = s ? 'new-password' : 'current-password';
-    authSub.textContent = s ? 'Crée ton compte : tes discussions resteront privées.' : 'Connecte-toi pour retrouver tes discussions.';
+    authSub.textContent = s ? 'Crée ton compte gratuit : tes discussions seront sauvegardées sur tous tes appareils et resteront privées.' : 'Connecte-toi pour retrouver tes discussions.';
     authGo.textContent = s ? 'Créer mon compte' : 'Se connecter';
     authSwitch.textContent = s ? 'Déjà un compte ? Se connecter' : 'Pas de compte ? Créer un compte';
   }
   function showAuth() { setMode('login'); auth.classList.add('show'); auth.setAttribute('aria-hidden', 'false'); authUser.focus(); }
-  function hideAuth() { auth.classList.remove('show'); auth.setAttribute('aria-hidden', 'true'); resetEyes(); }
-
-  // ===== Oeil : afficher / masquer le mot de passe =====
-  function setEye(btn, show) {
-    var inp = document.getElementById(btn.getAttribute('data-for'));
-    inp.type = show ? 'text' : 'password';
-    btn.setAttribute('aria-pressed', show ? 'true' : 'false');
-    btn.setAttribute('aria-label', show ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
-  }
-  function resetEyes() {
-    Array.prototype.forEach.call(document.querySelectorAll('.pw-eye'), function (b) { setEye(b, false); });
-  }
-  Array.prototype.forEach.call(document.querySelectorAll('.pw-eye'), function (btn) {
-    btn.addEventListener('click', function () {
-      var inp = document.getElementById(btn.getAttribute('data-for'));
-      setEye(btn, inp.type === 'password');
-      inp.focus();
-    });
-  });
+  function hideAuth() { auth.classList.remove('show'); auth.setAttribute('aria-hidden', 'true'); }
 
   // ===== Discussions : sauvegardées sur le serveur, séparées pour chaque compte =
   var KEY = 'sali_discussions_v1', KEY_CUR = 'sali_discussion_courante';
@@ -494,14 +509,31 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
   var convs = [], cur = null, editing = false, nodes = [];
 
   function newConv() { return { id: 'c' + Date.now() + Math.random().toString(36).slice(2, 6), title: 'Nouvelle discussion', messages: [], updated: Date.now() }; }
+  var KEY_INVITE = 'sali_invite_discussions';
   async function loadAll() {
-    var r = await api('/api/discussions');
-    convs = r.ok && Array.isArray(r.data.discussions) ? r.data.discussions : [];
+    if (me) {
+      var r = await api('/api/discussions');
+      convs = r.ok && Array.isArray(r.data.discussions) ? r.data.discussions : [];
+    } else {
+      try { convs = JSON.parse(localStorage.getItem(KEY_INVITE) || '[]'); } catch (e) { convs = []; }
+      if (!Array.isArray(convs)) convs = [];
+    }
     convs = convs.filter(function (x) { return x && Array.isArray(x.messages) && x.messages.length; });
   }
+  function saveLocal() {   // invité : discussions gardées dans le navigateur ; si c'est plein, on retire d'abord les grandes images
+    var data = convs.slice(0, 50);
+    for (var k = 0; k < 3; k++) {
+      if (k === 1) data.forEach(function (x) { x.messages.forEach(function (m) { delete m.full; }); });
+      if (k === 2) data.forEach(function (x) { x.messages.forEach(function (m) { delete m.img; }); });
+      try { localStorage.setItem(KEY_INVITE, JSON.stringify(data)); return; } catch (e) {}
+    }
+  }
   function pushSave() {
-    if (!me) return Promise.resolve();
-    return api('/api/discussions', 'PUT', { discussions: convs });
+    if (!me) { saveLocal(); return Promise.resolve(); }
+    return api('/api/discussions', 'PUT', { discussions: convs }).then(function (r) {
+      if (r.status === 401) { me = null; refreshMenu(); add('assistant', 'Ta session a expiré : reconnecte-toi pour sauvegarder tes discussions.'); }
+      return r;
+    });
   }
   function saveAll() {
     convs.sort(function (a, b) { return b.updated - a.updated; });
@@ -748,23 +780,23 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
   // ===== Démarrage =====
   cur = newConv();
   async function startSession(username) {
-    me = username; KEY_CUR = 'sali_cur_' + username;
+    me = username || null; KEY_CUR = 'sali_cur_' + (username || 'invite');
     try { localStorage.removeItem('sali_discussions_v1'); localStorage.removeItem('sali_discussion_courante'); } catch (e) {}   // anciennes données non privées
     await loadAll();
     var savedId = null; try { savedId = localStorage.getItem(KEY_CUR); } catch (e) {}
     cur = convs.filter(function (x) { return x.id === savedId; })[0] || newConv();
-    msgs.innerHTML = ''; nodes = []; who.textContent = 'Assistante IA · ' + username;
+    msgs.innerHTML = ''; nodes = []; who.textContent = 'Assistante IA · ' + (username || 'invité'); refreshMenu();
   }
-  (async function () { var r = await api('/api/moi'); if (r.ok) await startSession(r.data.username); })();
+  var sessionReady = (async function () { var r = await api('/api/moi'); await startSession(r.ok ? r.data.username : null); })();
 
-  openBtn.addEventListener('click', function () { if (me) openChat(); else showAuth(); });
+  openBtn.addEventListener('click', async function () { await sessionReady; openChat(); });
   authSwitch.addEventListener('click', function () { setMode(mode === 'login' ? 'signup' : 'login'); });
   document.getElementById('authCancel').addEventListener('click', hideAuth);
   authForm.addEventListener('submit', async function (e) {
     e.preventDefault();
     if (mode === 'signup' && authPass.value !== authPass2.value) { authErr.textContent = 'Les deux mots de passe sont différents.'; return; }
     authGo.disabled = true; authErr.textContent = '';
-    var r = await api(mode === 'signup' ? '/api/inscription' : '/api/connexion', 'POST', { username: authUser.value.trim(), password: authPass.value });
+    var r = await api(mode === 'signup' ? '/api/inscription' : '/api/connexion', 'POST', { username: authUser.value.trim(), password: authPass.value, code: authCode.value });
     authGo.disabled = false;
     if (!r.ok) { authErr.textContent = r.data.erreur || 'Erreur.'; return; }
     authPass.value = authPass2.value = '';
@@ -774,7 +806,7 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     if (busy) return;
     clearTimeout(saveTimer); await pushSave();
     await api('/api/deconnexion', 'POST');
-    me = null; convs = []; cur = newConv(); msgs.innerHTML = ''; nodes = []; closeChat();
+    await startSession(null); closeChat();
   });
   closeBtn.addEventListener('click', closeChat);
   histBtn.addEventListener('click', function () { if (!busy) openHist(); });
@@ -802,6 +834,31 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     else if (e.key === 'ArrowDown' && items.length) { e.preventDefault(); items[(k + 1) % items.length].focus(); }
     else if (e.key === 'ArrowUp' && items.length) { e.preventDefault(); items[(k - 1 + items.length) % items.length].focus(); }
   }, true);
+  function refreshMenu() {
+    document.getElementById('loginBtn').hidden = !!me; document.getElementById('wipeBtn').hidden = !!me;
+    logoutBtn.hidden = !me; document.getElementById('delBtn').hidden = !me;
+  }
+  document.getElementById('loginBtn').addEventListener('click', function () { showAuth(); });
+  document.getElementById('wipeBtn').addEventListener('click', function () {
+    if (busy || !confirm('Effacer toutes les discussions enregistrées sur cet appareil ?')) return;
+    try { localStorage.removeItem(KEY_INVITE); localStorage.removeItem(KEY_CUR); } catch (e) {}
+    convs = []; cur = newConv(); msgs.innerHTML = ''; nodes = []; renderConv();
+  });
+  var delBox = document.getElementById('del'), delPass = document.getElementById('delPass'), delErr = document.getElementById('delErr'), delGo = document.getElementById('delGo');
+  function hideDel() { delBox.classList.remove('show'); delBox.setAttribute('aria-hidden', 'true'); }
+  document.getElementById('delBtn').addEventListener('click', function () {
+    if (busy) return; delErr.textContent = ''; delPass.value = ''; delBox.classList.add('show'); delBox.setAttribute('aria-hidden', 'false'); delPass.focus();
+  });
+  document.getElementById('delCancel').addEventListener('click', hideDel);
+  document.getElementById('delForm').addEventListener('submit', async function (e) {
+    e.preventDefault(); delGo.disabled = true; delErr.textContent = '';
+    var r = await api('/api/supprimer-compte', 'POST', { password: delPass.value });
+    delGo.disabled = false;
+    if (!r.ok) { delErr.textContent = r.data.erreur || 'Erreur.'; return; }
+    delPass.value = ''; hideDel(); clearTimeout(saveTimer);
+    try { localStorage.removeItem(KEY_CUR); } catch (e2) {}
+    await startSession(null); closeChat();
+  });
   attach.addEventListener('click', function () { if (!busy) fileInput.click(); });
 
   // --- Dictée vocale : la voix s'écrit dans la barre de message ---
@@ -1039,7 +1096,16 @@ def calculer(expression):
 # ------------------------------------------------------------
 # Génération d'images (Groq ne sait pas en créer : on utilise un autre service)
 # ------------------------------------------------------------
-IMAGES_FAITES = {}
+class CompteurImages:
+    """Compte les images par personne et par jour dans la base de données."""
+    def get(self, cle, defaut=0):
+        return compteur_lire(f"img:{cle[0]}", cle[1])
+
+    def __setitem__(self, cle, valeur):
+        compteur_ajouter(f"img:{cle[0]}", cle[1], valeur - compteur_lire(f"img:{cle[0]}", cle[1]))
+
+
+IMAGES_FAITES = CompteurImages()
 # Filtre de sécurité : Sali ne génère jamais d'images pornographiques ou sexuellement explicites
 MOTS_INTERDITS = re.compile(
     r"\b(porn(o\w*|star\w*|hub)?|xxx|nsfw|hentai|erotic\w*|erotiq\w*|nude\w*|naked|topless|orgy|orgie|fetish\w*|fetich\w*|bdsm|masturbat\w*|sexe?\s*(scene|act|tape|explicit\w*)|scene\s+de\s+sexe)\b")
@@ -1059,7 +1125,7 @@ def generer_image(description, images):
     if interdit(description):
         return ("Interdit : Sali ne crée pas d'images sexuelles ou pornographiques. "
                 "Explique-le poliment à l'utilisateur et propose une autre idée d'image.")
-    cle = (session.get("uid"), date.today().isoformat())
+    cle = (identite(), date.today().isoformat())
     if IMAGES_FAITES.get(cle, 0) >= IMAGES_PAR_JOUR:
         return f"Limite atteinte : {IMAGES_PAR_JOUR} images par jour. Explique-le à l'utilisateur et propose d'en refaire demain."
     try:
@@ -1197,7 +1263,7 @@ def chercher_image(requete, source, images, lues):
         return "Erreur : requête vide."
     if interdit(requete):
         return "Interdit : Sali ne cherche pas d'images sexuelles ou pornographiques. Explique-le poliment."
-    cle = (session.get("uid"), date.today().isoformat())
+    cle = (identite(), date.today().isoformat())
     if IMAGES_FAITES.get(cle, 0) >= IMAGES_PAR_JOUR:
         return f"Limite atteinte : {IMAGES_PAR_JOUR} images par jour. Explique-le à l'utilisateur et propose d'en refaire demain."
     ordre = [image_wikimedia, image_nasa] if source == "wikimedia" else [image_nasa, image_wikimedia]
@@ -1303,7 +1369,8 @@ def repondre_avec_outils(messages, image=None):
 # ============================================================
 # Comptes et données privées (identifiant + mot de passe)
 # ============================================================
-DOSSIER = os.path.dirname(os.path.abspath(__file__))
+DOSSIER = os.environ.get("SALI_DATA_DIR") or os.path.dirname(os.path.abspath(__file__))   # en ligne : dossier à stockage permanent
+os.makedirs(DOSSIER, exist_ok=True)
 FICHIER_BD = os.path.join(DOSSIER, "sali.db")            # comptes + discussions de chaque personne
 FICHIER_SECRET = os.path.join(DOSSIER, "sali_secret.key")  # sert à signer les connexions
 
@@ -1315,13 +1382,17 @@ if not os.path.exists(FICHIER_SECRET):
     except OSError:
         pass
 with open(FICHIER_SECRET) as f:
-    app.secret_key = f.read().strip()
+    app.secret_key = os.environ.get("SALI_SECRET") or f.read().strip()
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=PROD,
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
-    MAX_CONTENT_LENGTH=30 * 1024 * 1024,
+    MAX_CONTENT_LENGTH=10 * 1024 * 1024,
 )
+if PROD:   # derrière le serveur de l'hébergeur : on lit la vraie adresse du visiteur
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 
 def bd(sql, params=(), un=False, ecrire=False):
@@ -1339,6 +1410,65 @@ bd("CREATE TABLE IF NOT EXISTS donnees (user_id INTEGER PRIMARY KEY, discussions
 
 FAUX_HASH = generate_password_hash("mot-de-passe-bidon")
 ECHECS = {}
+
+# ------------------------------------------------------------
+# Comptes facultatifs, invités et limites d'usage (mise en ligne)
+# ------------------------------------------------------------
+bd("CREATE TABLE IF NOT EXISTS compteurs (cle TEXT NOT NULL, periode TEXT NOT NULL, n INTEGER NOT NULL, "
+   "PRIMARY KEY (cle, periode))", ecrire=True)
+
+
+def compteur_lire(cle, periode):
+    ligne = bd("SELECT n FROM compteurs WHERE cle = ? AND periode = ?", (cle, periode), un=True)
+    return ligne[0] if ligne else 0
+
+
+def compteur_ajouter(cle, periode, plus=1):
+    bd("INSERT INTO compteurs (cle, periode, n) VALUES (?, ?, ?) "
+       "ON CONFLICT(cle, periode) DO UPDATE SET n = n + ?", (cle, periode, plus, plus), ecrire=True)
+
+
+def nettoyer_compteurs():
+    bd("DELETE FROM compteurs WHERE periode < ?", ((date.today() - timedelta(days=2)).isoformat(),), ecrire=True)
+
+
+nettoyer_compteurs()
+
+
+def identite():
+    """Identifiant du compte connecté, ou d'un invité (cookie anonyme)."""
+    if "uid" in session:
+        return f"u{session['uid']}"
+    if "inv" not in session:
+        session["inv"] = secrets.token_hex(8)
+        session.permanent = True
+    return "g" + session["inv"]
+
+
+def cle_ip():
+    """Adresse IP rendue illisible (hachée) : sert seulement à limiter l'usage."""
+    return hashlib.sha256((app.secret_key + (request.remote_addr or "?")).encode()).hexdigest()[:16]
+
+
+def message_autorise():
+    """Renvoie None si le message est autorisé, sinon le texte du refus."""
+    if random.random() < 0.01:
+        nettoyer_compteurs()
+    jour, moi, ip = date.today().isoformat(), identite(), cle_ip()
+    invite = moi.startswith("g")
+    limite = MESSAGES_INVITE_PAR_JOUR if invite else MESSAGES_PAR_JOUR
+    if compteur_lire(f"msg:{moi}", jour) >= limite:
+        return (f"Tu as atteint la limite de {limite} messages pour aujourd'hui. Reviens demain !"
+                + (" (Avec un compte gratuit, tu as plus de messages.)" if invite else ""))
+    if compteur_lire(f"msgip:{ip}", jour) >= MESSAGES_IP_PAR_JOUR:
+        return "Trop de messages depuis ta connexion aujourd'hui. Réessaie demain."
+    if compteur_lire("msg:total", jour) >= MESSAGES_TOTAL_PAR_JOUR:
+        return "Sali est très sollicitée aujourd'hui. Réessaie demain !"
+    for cle in (f"msg:{moi}", f"msgip:{ip}", "msg:total"):
+        compteur_ajouter(cle, jour)
+    return None
+
+
 
 
 def bloque(cle):
@@ -1383,6 +1513,14 @@ def api_inscription():
         return jsonify({"erreur": "Identifiant : 3 à 32 caractères (lettres, chiffres, _ . -)."}), 400
     if not 8 <= len(mdp) <= 128:
         return jsonify({"erreur": "Le mot de passe doit faire entre 8 et 128 caractères."}), 400
+    heure, ip = time.strftime("%Y-%m-%dT%H"), cle_ip()
+    if compteur_lire(f"ins:{ip}", heure) >= INSCRIPTIONS_PAR_HEURE:
+        return jsonify({"erreur": "Trop d'essais. Réessaie dans une heure."}), 429
+    compteur_ajouter(f"ins:{ip}", heure)
+    if CODE_INVITATION and not hmac.compare_digest(str(d.get("code", "")).strip().encode(), CODE_INVITATION.encode()):
+        return jsonify({"erreur": "Code d'invitation incorrect."}), 403
+    if bd("SELECT COUNT(*) FROM utilisateurs", un=True)[0] >= MAX_COMPTES:
+        return jsonify({"erreur": "Les inscriptions sont fermées pour le moment."}), 403
     try:
         uid = bd("INSERT INTO utilisateurs (nom, nom_min, mdp, cree) VALUES (?, ?, ?, ?)",
                  (nom, nom.lower(), generate_password_hash(mdp), time.time()), ecrire=True)
@@ -1461,13 +1599,83 @@ def reponse_createur(texte):
     return "Mon créateur est Armel : c'est lui qui m'a créée."
 
 
+PAGE_CONFIDENTIALITE = """<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confidentialité - Sali</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;background:#FFF6EF;color:#3A2A2C;margin:0}main{max-width:720px;margin:0 auto;padding:28px 20px 60px}
+h1{font-style:italic;font-size:38px;margin:0 0 4px}h2{font-size:18px;margin:26px 0 6px;color:#B8425A}a{color:#3A2A2C}small{opacity:.7}</style></head>
+<body><main>
+<h1>Sali</h1><small>Politique de confidentialité</small>
+<h2>Qui est Sali ?</h2>
+<p>Sali est un assistant IA créé par Armel. Tu peux discuter avec Sali sans compte (en invité) ou avec un compte gratuit.</p>
+<h2>Ce que nous enregistrons</h2>
+<p><b>En invité :</b> tes discussions sont gardées uniquement dans ton navigateur, sur ton appareil. Nous ne les enregistrons pas sur notre serveur. Tu peux les effacer à tout moment dans le menu.</p>
+<p><b>Avec un compte :</b> ton identifiant, ton mot de passe (conservé sous forme chiffrée, jamais en clair) et tes discussions, y compris les photos que tu envoies et les images créées, sont enregistrés sur notre serveur pour que tu les retrouves sur tous tes appareils.</p>
+<p><b>Dans tous les cas :</b> pour limiter les abus, nous comptons le nombre de messages par jour à partir d'un cookie anonyme et d'une version chiffrée de ton adresse IP. Ces compteurs sont supprimés au bout de deux jours.</p>
+<h2>Services utilisés pour répondre</h2>
+<p>Pour fonctionner, ce que tu écris et les photos que tu envoies sont transmis à Groq, qui fait tourner l'IA. Les descriptions d'images à créer sont envoyées à un service de génération d'images (Pollinations ou Cloudflare). Les recherches internet utilisent Wikipédia, DuckDuckGo, la NASA et Wikimedia Commons. La dictée vocale est assurée par le service de reconnaissance vocale de ton navigateur. Ne partage donc pas d'informations sensibles (santé, papiers d'identité, mots de passe, etc.).</p>
+<h2>Cookies</h2>
+<p>Un seul cookie technique est utilisé, pour te garder connecté et appliquer les limites d'usage. Il n'y a ni publicité ni traceur.</p>
+<h2>Supprimer tes données</h2>
+<p>En invité : menu, « Effacer l'historique de cet appareil ». Avec un compte : menu, « Supprimer mon compte » efface définitivement ton compte et toutes tes discussions.</p>
+<h2>Contact</h2>
+<p>Pour toute question ou demande sur tes données : {contact}</p>
+<p><a href="/">Retour à Sali</a></p>
+</main></body></html>"""
+
+
+@app.route("/confidentialite")
+def confidentialite():
+    return Response(PAGE_CONFIDENTIALITE.replace("{contact}", escape(EMAIL_CONTACT)), mimetype="text/html")
+
+
+@app.route("/sante")
+def sante():
+    return "ok"
+
+
+@app.route("/api/config")
+def api_config():
+    nb = bd("SELECT COUNT(*) FROM utilisateurs", un=True)[0]
+    return jsonify({"invitation": bool(CODE_INVITATION), "inscriptions": nb < MAX_COMPTES})
+
+
+@app.route("/api/supprimer-compte", methods=["POST"])
+@connexion_requise
+def api_supprimer_compte():
+    d = request.get_json(silent=True) or {}
+    uid = session["uid"]
+    u = bd("SELECT mdp FROM utilisateurs WHERE id = ?", (uid,), un=True)
+    if not u or not check_password_hash(u[0], str(d.get("password", ""))):
+        return jsonify({"erreur": "Mot de passe incorrect."}), 403
+    bd("DELETE FROM donnees WHERE user_id = ?", (uid,), ecrire=True)
+    bd("DELETE FROM compteurs WHERE cle IN (?, ?)", (f"msg:u{uid}", f"img:u{uid}"), ecrire=True)
+    bd("DELETE FROM utilisateurs WHERE id = ?", (uid,), ecrire=True)
+    session.clear()
+    return jsonify({"ok": True})
+
+
+@app.after_request
+def en_tetes_securite(r):
+    r.headers.setdefault("X-Content-Type-Options", "nosniff")
+    r.headers.setdefault("X-Frame-Options", "DENY")
+    r.headers.setdefault("Referrer-Policy", "same-origin")
+    r.headers.setdefault("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
+    r.headers.setdefault("Content-Security-Policy",
+                         "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+                         "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+    if PROD:
+        r.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return r
+
+
 @app.route("/")
 def accueil():
     return Response(PAGE_HTML, mimetype="text/html")
 
 
 @app.route("/chat", methods=["POST"])
-@connexion_requise
 def chat():
     d = request.get_json(silent=True) or {}
     messages = d.get("messages", [])
@@ -1479,6 +1687,9 @@ def chat():
     dernier = messages[-1].get("content") if isinstance(messages[-1], dict) else None
     if isinstance(dernier, str) and reponse_createur(dernier):
         return jsonify({"reponse": reponse_createur(dernier), "sources": [], "images": []})
+    refus = message_autorise()
+    if refus:
+        return jsonify({"erreur": refus}), 429
     if RECHERCHE_WEB:
         try:
             texte, sources, images = repondre_avec_outils(messages, image)
@@ -1499,13 +1710,15 @@ def chat():
 
 
 @app.route("/analyser-image", methods=["POST"])
-@connexion_requise
 def analyser_image():
     fichier = request.files.get("image")
     if fichier is None:
         return jsonify({"erreur": "Aucune image envoyée."}), 400
     if fichier.mimetype not in TYPES_IMAGES:
         return jsonify({"erreur": "Format non supporté (jpg, png, webp)."}), 400
+    refus = message_autorise()
+    if refus:
+        return jsonify({"erreur": refus}), 429
 
     question = request.form.get("question") or "Regarde cette image et explique ce qu'elle montre. S'il s'agit d'un exercice, résous-le étape par étape ; d'un circuit, d'un composant ou d'une résistance, explique-le et donne ses valeurs ; d'une photo du ciel ou d'un schéma d'astronomie, explique ce que l'on y voit."
     image_b64 = base64.b64encode(fichier.read()).decode()
@@ -1531,4 +1744,4 @@ def analyser_image():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=not PROD, port=int(os.environ.get("PORT", 5000)))
