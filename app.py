@@ -220,6 +220,12 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
 .auth-go { padding: 12px; border: 0; border-radius: 999px; background: #3A2A2C; color: #FED1B5; font: 500 16px/1 system-ui, sans-serif; cursor: pointer; }
 .auth-go:disabled { opacity: 0.5; cursor: default; }
 .auth-switch { border: 0; background: none; color: #3A2A2C; text-decoration: underline; font: 400 14px/1.3 system-ui, sans-serif; cursor: pointer; padding: 4px; }
+.pw-wrap { position: relative; display: flex; }
+.pw-wrap input { flex: 1; min-width: 0; padding-right: 48px; }
+.pw-eye { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: none; color: #3A2A2C; opacity: 0.55; cursor: pointer; }
+.pw-eye:hover, .pw-eye[aria-pressed="true"] { opacity: 1; }
+.pw-eye .eye-slash { display: none; }
+.pw-eye[aria-pressed="true"] .eye-slash { display: block; }
 [hidden] { display: none !important; }
 .msg .gen { max-height: 360px; margin: 8px 0 0; cursor: zoom-in; }
 .chat-mic { width: 44px; height: 44px; flex: none; border-radius: 50%; background: #FEB4BB; color: #3A2A2C; display: inline-flex; align-items: center; justify-content: center; }
@@ -227,15 +233,14 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
 .chat-mic.on { background: #E26078; color: #fff; animation: micpulse 1.3s ease-in-out infinite; }
 @keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(226, 96, 120, 0.55); } 50% { box-shadow: 0 0 0 9px rgba(226, 96, 120, 0); } }
 @media (prefers-reduced-motion: reduce) { .chat-mic.on { animation: none; } }
-.chat-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; display: none; flex-direction: column; min-width: 236px; padding: 6px; background: #FFF6EF; border: 1px solid rgba(58, 42, 44, 0.12); border-radius: 16px; box-shadow: 0 14px 34px rgba(58, 42, 44, 0.2); }
+.chat-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; display: none; flex-direction: column; min-width: 292px; padding: 6px; background: #FFF6EF; border: 1px solid rgba(58, 42, 44, 0.12); border-radius: 16px; box-shadow: 0 14px 34px rgba(58, 42, 44, 0.2); }
 .chat-menu.open { display: flex; }
-.chat-menu .mi { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 10px; background: none; color: #3A2A2C; font: 400 15px/1.2 system-ui, sans-serif; text-align: left; cursor: pointer; }
+.chat-menu .mi { box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 10px; background: none; color: #3A2A2C; font: 400 15px/1.2 system-ui, sans-serif; text-align: left; cursor: pointer; }
 .chat-menu .mi:hover, .chat-menu .mi:focus-visible { background: #FEE3E4; outline: none; }
 .chat-menu .mi:disabled { opacity: 0.45; cursor: default; background: none; }
 .chat-menu .mi svg { flex: none; }
 .mi-sep { height: 1px; margin: 4px 8px; background: rgba(58, 42, 44, 0.12); }
 .chat-menu .mi-danger { color: #B3263E; }
-.chat-menu a.mi { text-decoration: none; }
 .auth-go.danger { background: #B3263E; color: #fff; }
 .auth-legal { font-size: 12px; opacity: 0.75; }
 .auth-legal a { color: inherit; }
@@ -258,7 +263,6 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
         <button class="mi" id="wipeBtn" type="button" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg><span>Effacer l’historique de cet appareil</span></button>
         <button class="mi" id="logoutBtn" type="button" role="menuitem" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Se déconnecter</span></button>
         <button class="mi mi-danger" id="delBtn" type="button" role="menuitem" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg><span>Supprimer mon compte</span></button>
-        <a class="mi" href="/confidentialite" target="_blank" rel="noopener" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span>Confidentialité</span></a>
         <button class="mi" id="close" type="button" role="menuitem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span>Fermer la discussion</span></button>
       </div>
     </div>
@@ -284,8 +288,8 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     <h2>Sali</h2>
     <p id="authSub">Connecte-toi pour retrouver tes discussions.</p>
     <label>Identifiant<input id="authUser" name="username" autocomplete="username" maxlength="32" required></label>
-    <label>Mot de passe<input id="authPass" name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
-    <label id="authPass2Row" hidden>Confirmer le mot de passe<input id="authPass2" type="password" autocomplete="new-password" maxlength="128"></label>
+    <label>Mot de passe<span class="pw-wrap"><input id="authPass" name="password" type="password" autocomplete="current-password" maxlength="128" required><button class="pw-eye" type="button" data-for="authPass" aria-label="Afficher le mot de passe" aria-pressed="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M4 4l16 16"/></svg></button></span></label>
+    <label id="authPass2Row" hidden>Confirmer le mot de passe<span class="pw-wrap"><input id="authPass2" type="password" autocomplete="new-password" maxlength="128"><button class="pw-eye" type="button" data-for="authPass2" aria-label="Afficher le mot de passe" aria-pressed="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M4 4l16 16"/></svg></button></span></label>
     <label id="authCodeRow" hidden>Code d'invitation<input id="authCode" autocomplete="off" maxlength="64"></label>
     <p class="auth-legal" id="authLegal" hidden>En créant un compte, tu acceptes la <a href="/confidentialite" target="_blank" rel="noopener">politique de confidentialité</a>.</p>
     <div class="auth-err" id="authErr" role="alert"></div>
@@ -492,7 +496,7 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     } catch (e) { return { ok: false, status: 0, data: { erreur: 'Serveur injoignable.' } }; }
   }
   function setMode(m) {
-    mode = m; var s = m === 'signup';
+    mode = m; var s = m === 'signup'; resetEyes();
     authPass2Row.hidden = !s; authPass2.required = s; authErr.textContent = '';
     authCodeRow.hidden = !(s && cfg.invitation); authLegal.hidden = !s;
     authPass.autocomplete = s ? 'new-password' : 'current-password';
@@ -501,7 +505,25 @@ body.chat-open .cta { opacity: 0; visibility: hidden; pointer-events: none; }
     authSwitch.textContent = s ? 'Déjà un compte ? Se connecter' : 'Pas de compte ? Créer un compte';
   }
   function showAuth() { setMode('login'); auth.classList.add('show'); auth.setAttribute('aria-hidden', 'false'); authUser.focus(); }
-  function hideAuth() { auth.classList.remove('show'); auth.setAttribute('aria-hidden', 'true'); }
+  function hideAuth() { auth.classList.remove('show'); auth.setAttribute('aria-hidden', 'true'); resetEyes(); }
+
+  // ===== Oeil : afficher / masquer le mot de passe =====
+  function setEye(btn, show) {
+    var inp = document.getElementById(btn.getAttribute('data-for'));
+    inp.type = show ? 'text' : 'password';
+    btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    btn.setAttribute('aria-label', show ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+  }
+  function resetEyes() {
+    Array.prototype.forEach.call(document.querySelectorAll('.pw-eye'), function (b) { setEye(b, false); });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.pw-eye'), function (btn) {
+    btn.addEventListener('click', function () {
+      var inp = document.getElementById(btn.getAttribute('data-for'));
+      setEye(btn, inp.type === 'password');
+      inp.focus();
+    });
+  });
 
   // ===== Discussions : sauvegardées sur le serveur, séparées pour chaque compte =
   var KEY = 'sali_discussions_v1', KEY_CUR = 'sali_discussion_courante';
